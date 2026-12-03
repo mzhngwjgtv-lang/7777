@@ -1,0 +1,874 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Лаборатория нейросетей: Спасти модель от галлюцинаций</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Orbitron:wght@400;600;800;900&family=JetBrains+Mono:wght@400;600;700&display=swap" rel="stylesheet">
+<script src="https://cdn.jsdelivr.net/npm/canvas-confetti@1.9.3/dist/confetti.browser.min.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/qrcode-generator@1.4.4/qrcode.min.js"></script>
+<style>
+  :root{
+    --bg:#030712; --cyan:#22d3ee; --purple:#c084fc; --green:#10b981;
+    --panel:rgba(9,14,30,.88); --danger:#f43f5e;
+  }
+  *{margin:0;padding:0;box-sizing:border-box;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%}
+  body{
+    background:var(--bg); color:#e2e8f0; overflow:hidden;
+    font-family:'JetBrains Mono',monospace; user-select:none;
+  }
+  /* ==================== ФОН ЛАБОРАТОРИИ ==================== */
+  #scene{
+    position:relative; width:100%;
+    height:calc(100vh - 64px - 92px); min-height:420px;
+    overflow:hidden;
+  }
+  #scene::before{ /* стены + глубина */
+    content:''; position:absolute; inset:0;
+    background:
+      radial-gradient(ellipse 60% 45% at 50% 0%, rgba(34,211,238,.10), transparent 70%),
+      radial-gradient(ellipse 50% 40% at 15% 90%, rgba(192,132,252,.10), transparent 70%),
+      radial-gradient(ellipse 50% 40% at 90% 80%, rgba(16,185,129,.08), transparent 70%),
+      linear-gradient(180deg,#04060f 0%,#060a18 45%,#030712 100%);
+  }
+  #scene::after{ /* неоновый пол-сетка */
+    content:''; position:absolute; left:-50%; right:-50%; bottom:0; height:46%;
+    background:
+      repeating-linear-gradient(90deg, rgba(34,211,238,.14) 0 1px, transparent 1px 90px),
+      repeating-linear-gradient(0deg, rgba(34,211,238,.12) 0 1px, transparent 1px 70px);
+    transform:perspective(500px) rotateX(58deg); transform-origin:top center;
+    mask-image:linear-gradient(180deg, transparent, rgba(0,0,0,.9) 30%);
+    -webkit-mask-image:linear-gradient(180deg, transparent, rgba(0,0,0,.9) 30%);
+  }
+  .ceiling-pipe{
+    position:absolute; top:8%; left:6%; right:6%; height:2px;
+    background:linear-gradient(90deg, transparent, var(--cyan) 20%, var(--purple) 60%, transparent);
+    opacity:.5; box-shadow:0 0 12px var(--cyan);
+  }
+  .wall-glyph{
+    position:absolute; font-family:'Orbitron',sans-serif; font-weight:900;
+    color:rgba(34,211,238,.07); letter-spacing:.35em; pointer-events:none;
+  }
+  /* ==================== HUD ==================== */
+  #hud{
+    height:64px; display:flex; align-items:center; gap:14px; padding:0 16px;
+    background:linear-gradient(180deg, rgba(10,16,34,.95), rgba(6,10,22,.92));
+    border-bottom:1px solid rgba(34,211,238,.35);
+    box-shadow:0 0 24px rgba(34,211,238,.15);
+  }
+  .hud-block{display:flex; align-items:center; gap:10px}
+  .hud-label{font-family:'Orbitron',sans-serif; font-size:10px; letter-spacing:.18em; color:#64748b}
+  #timer{
+    font-family:'Orbitron',sans-serif; font-weight:800; font-size:22px; color:var(--cyan);
+    text-shadow:0 0 12px rgba(34,211,238,.7); min-width:86px;
+  }
+  #timer.danger{color:var(--danger); animation:blink 1s infinite}
+  @keyframes blink{50%{opacity:.35}}
+  #hearts{font-size:20px; letter-spacing:3px}
+  #hearts .lost{opacity:.18; filter:grayscale(1)}
+  #codeCells{display:flex; gap:6px}
+  .code-cell{
+    width:34px; height:40px; border:1px solid rgba(192,132,252,.5); border-radius:6px;
+    display:flex; align-items:center; justify-content:center;
+    font-family:'Orbitron',sans-serif; font-weight:800; font-size:20px; color:var(--purple);
+    background:rgba(192,132,252,.06); text-shadow:0 0 10px rgba(192,132,252,.8);
+  }
+  .code-cell.filled{border-color:var(--green); color:var(--green); box-shadow:0 0 14px rgba(16,185,129,.5); animation:pop .4s}
+  @keyframes pop{0%{transform:scale(.4)}60%{transform:scale(1.2)}100%{transform:scale(1)}}
+  #aboutBtn{
+    margin-left:auto; font-family:'Orbitron',sans-serif; font-size:11px; letter-spacing:.1em;
+    padding:9px 16px; border-radius:8px; cursor:pointer;
+    background:transparent; color:var(--cyan); border:1px solid var(--cyan);
+    transition:.2s;
+  }
+  #aboutBtn:hover{background:rgba(34,211,238,.15); box-shadow:0 0 14px rgba(34,211,238,.4)}
+  /* ==================== СТАНЦИИ ==================== */
+  .station{
+    position:absolute; width:170px; padding:14px 10px 12px; text-align:center; cursor:pointer;
+    background:var(--panel); border:1px solid rgba(34,211,238,.35); border-radius:14px;
+    transition:.25s; z-index:5;
+  }
+  .station .st-icon{font-size:38px; display:block; margin-bottom:6px; filter:drop-shadow(0 0 8px rgba(34,211,238,.6))}
+  .station .st-name{font-family:'Orbitron',sans-serif; font-size:10px; letter-spacing:.08em; color:#93c5fd; line-height:1.4}
+  .station .st-hint{font-size:11px; color:#475569; margin-top:5px}
+  .station:hover{border-color:var(--cyan); box-shadow:0 0 22px rgba(34,211,238,.35)}
+  .station.drop-hot{border-color:var(--purple); box-shadow:0 0 30px rgba(192,132,252,.65); transform:scale(1.06)}
+  .station.solved{border-color:var(--green); box-shadow:0 0 20px rgba(16,185,129,.4); cursor:default}
+  .station.solved .st-hint{color:var(--green); font-weight:700}
+  /* ==================== АРТЕФАКТЫ ==================== */
+  .artifact{
+    position:absolute; font-size:34px; cursor:pointer; z-index:6;
+    filter:drop-shadow(0 0 10px rgba(192,132,252,.9));
+    animation:floaty 2.6s ease-in-out infinite;
+    transition:transform .2s;
+  }
+  .artifact:hover{transform:scale(1.35)}
+  .artifact::after{
+    content:''; position:absolute; inset:-14px; border-radius:50%;
+    background:radial-gradient(circle, rgba(192,132,252,.35), transparent 70%);
+    animation:pulseGlow 2s infinite; z-index:-1;
+  }
+  @keyframes floaty{0%,100%{translate:0 0}50%{translate:0 -9px}}
+  @keyframes pulseGlow{0%,100%{opacity:.7}50%{opacity:.2}}
+  /* ==================== ДВЕРЬ ==================== */
+  #door{
+    position:absolute; right:1%; top:26%; width:120px; height:42%; cursor:pointer; z-index:4;
+    background:linear-gradient(180deg,#0b1326,#070c1a);
+    border:2px solid rgba(100,116,139,.6); border-radius:12px 0 0 12px;
+    display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px;
+    transition:.3s;
+  }
+  #door .door-ico{font-size:44px; filter:grayscale(.7)}
+  #door .door-label{font-family:'Orbitron',sans-serif; font-size:9px; letter-spacing:.14em; color:#64748b; text-align:center}
+  #door.unlocked{border-color:var(--green); box-shadow:0 0 30px rgba(16,185,129,.55); animation:doorPulse 1.6s infinite}
+  #door.unlocked .door-ico{filter:none}
+  #door.unlocked .door-label{color:var(--green)}
+  @keyframes doorPulse{50%{box-shadow:0 0 55px rgba(16,185,129,.9)}}
+  /* ==================== ТРЯСКА / ТОСТ ==================== */
+  #shakeWrap{width:100%; height:100%}
+  .shake{animation:shake .45s}
+  @keyframes shake{
+    10%,90%{transform:translate(-3px,1px)}20%,80%{transform:translate(5px,-2px)}
+    30%,70%{transform:translate(-7px,2px)}40%,60%{transform:translate(7px,-1px)}50%{transform:translate(-5px,1px)}
+  }
+  #toast{
+    position:absolute; top:14px; left:50%; transform:translateX(-50%) translateY(-70px);
+    padding:10px 22px; border-radius:10px; z-index:40; font-family:'Orbitron',sans-serif;
+    font-size:12px; letter-spacing:.08em; transition:transform .35s; pointer-events:none;
+    background:rgba(9,14,30,.95); border:1px solid var(--cyan); color:var(--cyan);
+    box-shadow:0 0 20px rgba(34,211,238,.4);
+  }
+  #toast.show{transform:translateX(-50%) translateY(0)}
+  #toast.err{border-color:var(--danger); color:var(--danger); box-shadow:0 0 20px rgba(244,63,94,.5)}
+  #toast.ok{border-color:var(--green); color:var(--green); box-shadow:0 0 20px rgba(16,185,129,.5)}
+  /* ==================== ИНВЕНТАРЬ ==================== */
+  #inventory{
+    height:92px; display:flex; align-items:center; gap:12px; padding:0 16px;
+    background:linear-gradient(0deg, rgba(10,16,34,.95), rgba(6,10,22,.92));
+    border-top:1px solid rgba(192,132,252,.35);
+  }
+  .inv-label{font-family:'Orbitron',sans-serif; font-size:10px; letter-spacing:.16em; color:#64748b; writing-mode:vertical-rl; transform:rotate(180deg)}
+  #invSlots{display:flex; gap:12px; flex:1}
+  .inv-slot{
+    flex:1; max-width:190px; height:66px; border:1px dashed rgba(100,116,139,.5); border-radius:10px;
+    display:flex; align-items:center; gap:9px; padding:0 10px; background:rgba(15,23,42,.4);
+  }
+  .inv-slot .sl-ico{font-size:26px; filter:drop-shadow(0 0 6px rgba(192,132,252,.8))}
+  .inv-slot .sl-name{font-size:10px; line-height:1.35; color:#94a3b8}
+  .inv-slot.filled{border:1px solid var(--purple); background:rgba(192,132,252,.08); cursor:grab}
+  .inv-slot.filled:active{cursor:grabbing}
+  /* ==================== МОДАЛКИ ==================== */
+  .overlay{
+    position:fixed; inset:0; background:rgba(2,4,10,.82); backdrop-filter:blur(4px);
+    display:none; align-items:center; justify-content:center; z-index:100; padding:16px;
+  }
+  .overlay.open{display:flex}
+  .modal{
+    width:min(560px, 94vw); max-height:92vh; overflow-y:auto;
+    background:linear-gradient(180deg,#0a1122,#060a18);
+    border:1px solid var(--cyan); border-radius:16px; padding:26px;
+    box-shadow:0 0 50px rgba(34,211,238,.25);
+  }
+  .modal h2{font-family:'Orbitron',sans-serif; font-size:16px; letter-spacing:.1em; color:var(--cyan); margin-bottom:14px}
+  .modal .q-text{font-size:15px; line-height:1.55; color:#e2e8f0; margin-bottom:18px}
+  .opt{
+    display:block; width:100%; text-align:left; margin-bottom:10px; padding:12px 14px;
+    background:rgba(15,23,42,.7); border:1px solid rgba(100,116,139,.45); border-radius:10px;
+    color:#cbd5e1; font-family:'JetBrains Mono',monospace; font-size:13px; cursor:pointer; transition:.2s;
+  }
+  .opt:hover{border-color:var(--cyan); color:#fff; box-shadow:0 0 14px rgba(34,211,238,.25)}
+  .opt.correct{border-color:var(--green); background:rgba(16,185,129,.15); color:#a7f3d0}
+  .opt.wrong{border-color:var(--danger); background:rgba(244,63,94,.12); color:#fda4af; animation:shake .4s}
+  .modal .feedback{min-height:22px; font-size:13px; margin-top:6px}
+  .modal .feedback.bad{color:var(--danger)}
+  .modal .feedback.good{color:var(--green)}
+  /* карточка наставника */
+  .mentor-card{
+    display:flex; gap:14px; align-items:center; margin:16px 0;
+    background:rgba(192,132,252,.07); border:1px solid rgba(192,132,252,.4); border-radius:12px; padding:14px;
+  }
+  .mentor-ava{
+    width:64px; height:64px; border-radius:50%; flex-shrink:0;
+    background:linear-gradient(135deg, var(--cyan), var(--purple));
+    display:flex; align-items:center; justify-content:center;
+    font-family:'Orbitron',sans-serif; font-weight:900; font-size:20px; color:#030712;
+  }
+  .mentor-name{font-family:'Orbitron',sans-serif; font-size:14px; color:#e2e8f0}
+  .mentor-role{font-size:11px; color:#94a3b8; margin-top:3px}
+  .mentor-links{margin-top:6px; display:flex; flex-direction:column; gap:3px}
+  .mentor-links a{font-size:12px; color:var(--cyan); text-decoration:none}
+  .mentor-links a:hover{text-shadow:0 0 8px var(--cyan)}
+  .small-note{font-size:11px; color:#64748b; line-height:1.6; margin-top:10px}
+  /* ==================== СТАРТ / КОНЦОВКИ ==================== */
+  .big-screen{ text-align:center }
+  .big-screen .glitch-title{
+    font-family:'Orbitron',sans-serif; font-weight:900; font-size:clamp(20px,3.4vw,34px);
+    color:var(--cyan); text-shadow:0 0 24px rgba(34,211,238,.8); letter-spacing:.06em; margin-bottom:10px;
+  }
+  .big-screen p{font-size:13px; color:#94a3b8; line-height:1.7; max-width:480px; margin:0 auto 20px}
+  .neon-btn{
+    font-family:'Orbitron',sans-serif; font-size:13px; letter-spacing:.12em; cursor:pointer;
+    padding:13px 30px; border-radius:10px; background:transparent; color:var(--green);
+    border:1px solid var(--green); transition:.2s; margin:5px;
+  }
+  .neon-btn:hover{background:rgba(16,185,129,.15); box-shadow:0 0 22px rgba(16,185,129,.5)}
+  .neon-btn.cy{color:var(--cyan); border-color:var(--cyan)}
+  .neon-btn.cy:hover{background:rgba(34,211,238,.15); box-shadow:0 0 22px rgba(34,211,238,.5)}
+  #startOverlay .big-screen p{white-space:pre-line}
+  /* кодовая панель */
+  #kpDisplay{
+    font-family:'Orbitron',sans-serif; font-size:30px; font-weight:800; letter-spacing:.35em;
+    text-align:center; padding:12px; margin-bottom:16px; color:var(--green);
+    border:1px solid rgba(16,185,129,.5); border-radius:10px; background:rgba(16,185,129,.06);
+    min-height:58px; text-shadow:0 0 14px rgba(16,185,129,.8);
+  }
+  .kp-grid{display:grid; grid-template-columns:repeat(3,1fr); gap:9px}
+  .kp-btn{
+    font-family:'Orbitron',sans-serif; font-size:19px; font-weight:700; padding:13px 0; cursor:pointer;
+    background:rgba(15,23,42,.8); color:var(--cyan); border:1px solid rgba(34,211,238,.4); border-radius:9px; transition:.15s;
+  }
+  .kp-btn:hover{background:rgba(34,211,238,.15); box-shadow:0 0 12px rgba(34,211,238,.4)}
+  /* сертификат */
+  #certCanvas{width:100%; max-width:560px; border-radius:10px; border:1px solid rgba(192,132,252,.4); display:block; margin:14px auto}
+  #nameInput{
+    width:100%; padding:11px 14px; border-radius:9px; border:1px solid rgba(34,211,238,.5);
+    background:rgba(15,23,42,.8); color:#fff; font-family:'JetBrains Mono',monospace; font-size:14px; margin-bottom:10px;
+  }
+  #nameInput:focus{outline:none; box-shadow:0 0 14px rgba(34,211,238,.4)}
+  .scroll-thin::-webkit-scrollbar{width:6px}
+  .scroll-thin::-webkit-scrollbar-thumb{background:rgba(34,211,238,.4); border-radius:3px}
+</style>
+</head>
+<body>
+
+<!-- ================= HUD ================= -->
+<div id="hud">
+  <div class="hud-block">
+    <span class="hud-label">ТАЙМЕР</span>
+    <span id="timer">10:00</span>
+  </div>
+  <div class="hud-block">
+    <span class="hud-label">ЖИЗНИ</span>
+    <div id="hearts">❤️❤️❤️</div>
+  </div>
+  <div class="hud-block">
+    <span class="hud-label">КОД ЭВАКУАЦИИ</span>
+    <div id="codeCells">
+      <div class="code-cell">·</div><div class="code-cell">·</div><div class="code-cell">·</div><div class="code-cell">·</div><div class="code-cell">·</div>
+    </div>
+  </div>
+  <button id="aboutBtn">ОБ АВТОРЕ</button>
+</div>
+
+<!-- ================= СЦЕНА ================= -->
+<div id="scene">
+  <div id="shakeWrap">
+    <div class="ceiling-pipe"></div>
+    <div class="wall-glyph" style="top:3%;left:38%;font-size:26px;">NEURO-LAB // ЯДРО-9</div>
+    <div class="wall-glyph" style="top:44%;left:3%;font-size:14px;writing-mode:vertical-rl;">SECTOR 07</div>
+    <div id="toast"></div>
+    <div id="door">
+      <span class="door-ico">🚪</span>
+      <span class="door-label" id="doorLabel">ДВЕРЬ<br>ЗАБЛОКИРОВАНА</span>
+    </div>
+    <!-- станции и артефакты создаются из JS -->
+  </div>
+</div>
+
+<!-- ================= ИНВЕНТАРЬ ================= -->
+<div id="inventory">
+  <span class="inv-label">ИНВЕНТАРЬ</span>
+  <div id="invSlots"></div>
+</div>
+
+<!-- ================= МОДАЛКИ ================= -->
+<div class="overlay" id="questionOverlay">
+  <div class="modal scroll-thin">
+    <h2 id="qStationName"></h2>
+    <div class="q-text" id="qText"></div>
+    <div id="qOptions"></div>
+    <div class="feedback" id="qFeedback"></div>
+  </div>
+</div>
+
+<div class="overlay" id="aboutOverlay">
+  <div class="modal scroll-thin">
+    <h2>ОБ АВТОРЕ</h2>
+    <div class="mentor-card">
+      <div class="mentor-ava">ША</div>
+      <div>
+        <div class="mentor-name">Шарапов Антон Александрович</div>
+        <div class="mentor-role">Наставник игры · педагог дополнительного образования</div>
+        <div class="mentor-links">
+          <a href="https://t.me/sharapov_rf" target="_blank" rel="noopener">✈️ t.me/sharapov_rf</a>
+          <a href="https://max.ru/channel_sharapov" target="_blank" rel="noopener">💬 max.ru/channel_sharapov</a>
+        </div>
+      </div>
+    </div>
+    <div class="small-note">«Лаборатория нейросетей: Спасти модель от галлюцинаций» — образовательный квест-рум для педагогов. Игроки знакомятся с природой галлюцинаций LLM, параметром Temperature, ролевым промптингом, мультимодальностью и требованиями 152-ФЗ к персональным данным. Файл полностью автономен: открывается двойным кликом в любом браузере.</div>
+    <button class="neon-btn cy" style="margin-top:18px" onclick="closeOverlay('aboutOverlay')">ЗАКРЫТЬ</button>
+  </div>
+</div>
+
+<div class="overlay" id="keypadOverlay">
+  <div class="modal" style="width:min(340px,94vw)">
+    <h2>КОДОВАЯ ПАНЕЛЬ ДВЕРИ</h2>
+    <div id="kpDisplay">·····</div>
+    <div class="kp-grid" id="kpGrid"></div>
+    <div class="feedback" id="kpFeedback" style="margin-top:10px"></div>
+  </div>
+</div>
+
+<div class="overlay" id="winOverlay">
+  <div class="modal scroll-thin big-screen">
+    <div class="glitch-title" style="color:var(--green);text-shadow:0 0 24px rgba(16,185,129,.8)">✅ КОД ПРИНЯТ. МОДЕЛЬ СПАСЕНА</div>
+    <p>Галлюцинации подавлены, «ЯДРО-9» снова в строю. Город дышит спокойно — а вы теперь официально калибровщики нейросетей.</p>
+    <div class="mentor-card" style="text-align:left">
+      <div class="mentor-ava">ША</div>
+      <div>
+        <div class="mentor-name">Шарапов Антон Александрович</div>
+        <div class="mentor-role">Наставник игры</div>
+        <div class="mentor-links">
+          <a href="https://t.me/sharapov_rf" target="_blank" rel="noopener">✈️ t.me/sharapov_rf</a>
+          <a href="https://max.ru/channel_sharapov" target="_blank" rel="noopener">💬 max.ru/channel_sharapov</a>
+        </div>
+      </div>
+    </div>
+    <div class="hud-label" style="margin-bottom:8px">СЕРТИФИКАТ НАСТАВНИКА НЕЙРОКАЛИБРОВЩИКА</div>
+    <input id="nameInput" placeholder="Введите ФИО для сертификата…" maxlength="60">
+    <button class="neon-btn cy" onclick="generateCertificate()">СГЕНЕРИРОВАТЬ СЕРТИФИКАТ</button>
+    <canvas id="certCanvas" width="1200" height="840" style="display:none"></canvas>
+    <a id="dlLink" style="display:none"><button class="neon-btn">⬇ СКАЧАТЬ PNG</button></a>
+  </div>
+</div>
+
+<div class="overlay" id="loseOverlay">
+  <div class="modal big-screen" style="width:min(460px,94vw)">
+    <div class="glitch-title" style="color:var(--danger);text-shadow:0 0 24px rgba(244,63,94,.8)" id="loseTitle">💀 СИСТЕМА КОМПРОМАТИРОВАНА</div>
+    <p id="loseText"></p>
+    <button class="neon-btn" onclick="location.reload()">⟳ ПЕРЕЗАПУСК МИССИИ</button>
+  </div>
+</div>
+
+<div class="overlay" id="startOverlay" style="display:flex">
+  <div class="modal big-screen" style="width:min(520px,94vw)">
+    <div class="glitch-title">🧪 ЛАБОРАТОРИЯ НЕЙРОСЕТЕЙ</div>
+    <p style="font-family:'Orbitron',sans-serif;color:var(--purple);font-size:12px;letter-spacing:.1em">СПАСТИ МОДЕЛЬ ОТ ГАЛЛЮЦИНАЦИЙ</p>
+    <p>Год 2077. Нейромодель «ЯДРО-9» начала галлюцинировать. У вас 10 минут и 3 жизни, чтобы откалибровать 5 систем лаборатории и открыть дверь эвакуации.
+
+Нажимайте на светящиеся артефакты — они попадут в инвентарь. Перетаскивайте их на нужные станции и отвечайте на вопросы калибровки. Собранный шифр введите на кодовой панели двери.</p>
+    <button class="neon-btn cy" onclick="startGame()">▶ НАЧАТЬ КАЛИБРОВКУ</button>
+  </div>
+</div>
+
+<script>
+/* ============================================================
+   ДАННЫЕ ИГРЫ
+============================================================ */
+const CODE = '48152';
+
+const STATIONS = [
+  {id:'server',  name:'СЕРВЕРНАЯ СТОЙКА', icon:'🗄️', x:2,  y:26},
+  {id:'panel',   name:'ПУЛЬТ УПРАВЛЕНИЯ', icon:'🎛️', x:24, y:60},
+  {id:'console', name:'КОНСОЛЬ МОНИТОРОВ',icon:'💻', x:42, y:8},
+  {id:'scanner', name:'VISION-СКАНЕР',    icon:'👁️', x:63, y:22},
+  {id:'filter',  name:'ФИЛЬТР БЕЗОПАСНОСТИ',icon:'🛡️',x:60, y:62},
+];
+
+const ARTIFACTS = [
+  {id:'flash', name:'Флешка Fact Sheet.txt', icon:'💾', station:'server',  x:11, y:8,  d:700},
+  {id:'temp',  name:'Регулятор Temperature', icon:'🌡️', station:'panel',   x:36, y:84, d:0},
+  {id:'chip',  name:'Нейрочип Role: Методист',icon:'🧠',station:'console', x:49, y:36, d:1200},
+  {id:'cable', name:'Кабель Vision',         icon:'🔌', station:'scanner', x:78, y:76, d:500},
+  {id:'stamp', name:'Штамп 152-ФЗ',          icon:'📜', station:'filter',  x:85, y:6,  d:900},
+];
+
+const QUESTIONS = {
+  server:{
+    q:'Почему языковая модель галлюцинирует?',
+    correct:'Предсказывает вероятное следующее слово по статистике, не проверяя истину.',
+    wrong:[
+      'Хранит базу всех фактов мира, но иногда выдаёт их задом наперёд',
+      'Специально врёт, чтобы обмануть пользователя и проверить его внимательность',
+      'Галлюцинирует только при плохом интернете на сервере'
+    ]},
+  panel:{
+    q:'Что даст Temperature = 0.2?',
+    correct:'Максимально детерминированный и предсказуемый вывод по фактам.',
+    wrong:[
+      'Полностью случайный и творческий поток сознания',
+      'Модель начнёт отвечать только цитатами из интернета',
+      'Temperature влияет лишь на скорость генерации, не на содержание'
+    ]},
+  console:{
+    q:'Какова функция тега [Роль] в промпте?',
+    correct:'Активирует профессиональный тезаурус и логику эксперта.',
+    wrong:[
+      'Повышает скорость генерации ответа вдвое',
+      'Шифрует запрос, чтобы его никто не прочитал',
+      'Автоматически удаляет персональные данные из ответа'
+    ]},
+  scanner:{
+    q:'Что такое мультимодальность?',
+    correct:'Одновременное распознавание текста, фото, звука и таблиц.',
+    wrong:[
+      'Работа модели сразу на нескольких серверах',
+      'Генерация ответа на всех языках мира одновременно',
+      'Наличие у модели мобильной и десктопной версий'
+    ]},
+  filter:{
+    q:'Как поступать с персональными данными детей перед отправкой в облачную LLM?',
+    correct:'Полностью деперсонализировать данные.',
+    wrong:[
+      'Отправлять как есть — модель сама всё защитит',
+      'Отправлять только ФИО, остальное можно убрать',
+      'Данные детей можно передавать без ограничений, 152-ФЗ их не регулирует'
+    ]},
+};
+
+/* ============================================================
+   ЗВУКОВОЙ ДВИЖОК (Web Audio API)
+============================================================ */
+const Sfx = {
+  ctx:null,
+  init(){
+    if(!this.ctx){ try{ this.ctx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+    if(this.ctx && this.ctx.state === 'suspended') this.ctx.resume();
+  },
+  tone(f, dur, type, vol, delay, slide){
+    const c = this.ctx; if(!c) return;
+    const t0 = c.currentTime + (delay||0);
+    const o = c.createOscillator(), g = c.createGain();
+    o.type = type||'sine';
+    o.frequency.setValueAtTime(f, t0);
+    if(slide) o.frequency.exponentialRampToValueAtTime(slide, t0+dur);
+    g.gain.setValueAtTime(0.0001, t0);
+    g.gain.exponentialRampToValueAtTime(vol||0.12, t0+0.012);
+    g.gain.exponentialRampToValueAtTime(0.0001, t0+dur);
+    o.connect(g).connect(c.destination);
+    o.start(t0); o.stop(t0+dur+0.06);
+  },
+  click(){ this.tone(720,0.06,'square',0.05); },
+  pickup(){ this.tone(480,0.09,'sine',0.12); this.tone(920,0.12,'sine',0.1,0.09); },
+  key(){ this.tone(880,0.05,'square',0.06); },
+  success(){ [523,659,784,1047].forEach((f,i)=>this.tone(f,0.16,'triangle',0.14,i*0.09)); },
+  error(){ this.tone(170,0.28,'sawtooth',0.16,0,70); this.tone(115,0.32,'square',0.1,0.06); },
+  door(){ this.tone(70,0.6,'sawtooth',0.14,0,300); this.tone(180,0.4,'triangle',0.1,0.15); },
+  win(){ [523,659,784,1047,1319,1568].forEach((f,i)=>this.tone(f,0.3,'triangle',0.15,i*0.13)); }
+};
+
+/* ============================================================
+   СОСТОЯНИЕ
+============================================================ */
+const state = {
+  lives:3, timeLeft:600, solved:{}, collected:{}, solvedCount:0,
+  running:false, timerId:null, dragging:null
+};
+
+const $ = id => document.getElementById(id);
+
+/* ============================================================
+   ПОСТРОЕНИЕ СЦЕНЫ
+============================================================ */
+function buildScene(){
+  const wrap = $('shakeWrap');
+  STATIONS.forEach(st=>{
+    const el = document.createElement('div');
+    el.className = 'station'; el.id = 'st-'+st.id;
+    el.style.left = st.x+'%'; el.style.top = st.y+'%';
+    el.innerHTML = '<span class="st-icon">'+st.icon+'</span>'+
+      '<span class="st-name">'+st.name+'</span>'+
+      '<span class="st-hint" id="hint-'+st.id+'">ожидает артефакт</span>';
+    wrap.appendChild(el);
+  });
+  ARTIFACTS.forEach(a=>{
+    const el = document.createElement('div');
+    el.className = 'artifact'; el.id = 'art-'+a.id;
+    el.style.left = a.x+'%'; el.style.top = a.y+'%';
+    el.style.animationDelay = (-a.d/1000)+'s';
+    el.textContent = a.icon; el.title = 'Неизвестный артефакт';
+    el.addEventListener('pointerdown', ()=>collectArtifact(a.id));
+    wrap.appendChild(el);
+  });
+  buildInventory();
+}
+
+function buildInventory(){
+  const c = $('invSlots'); c.innerHTML='';
+  ARTIFACTS.forEach(a=>{
+    const s = document.createElement('div');
+    s.className = 'inv-slot'; s.id = 'slot-'+a.id;
+    s.innerHTML = '<span class="sl-ico">❔</span><span class="sl-name">пусто</span>';
+    c.appendChild(s);
+  });
+}
+
+/* ============================================================
+   СБОР АРТЕФАКТОВ
+============================================================ */
+function collectArtifact(id){
+  if(state.collected[id]) return;
+  Sfx.init(); Sfx.pickup();
+  state.collected[id] = true;
+  $('art-'+id).style.display = 'none';
+  const a = ARTIFACTS.find(x=>x.id===id);
+  const slot = $('slot-'+id);
+  slot.classList.add('filled');
+  slot.innerHTML = '<span class="sl-ico">'+a.icon+'</span><span class="sl-name">'+a.name+'</span>';
+  enableDrag(slot, id);
+  showToast('Найден артефакт: '+a.name, 'ok');
+}
+
+/* ============================================================
+   DRAG & DROP (Pointer Events)
+============================================================ */
+function enableDrag(el, artId){
+  el.addEventListener('pointerdown', e=>{
+    if(!state.running) return;
+    e.preventDefault();
+    const art = ARTIFACTS.find(a=>a.id===artId);
+    const ghost = document.createElement('div');
+    ghost.className = 'artifact'; ghost.id = 'dragGhost';
+    ghost.style.cssText = 'position:fixed;z-index:999;pointer-events:none;font-size:44px;animation:none;';
+    ghost.textContent = art.icon;
+    document.body.appendChild(ghost);
+    state.dragging = {artId, ghost};
+    moveGhost(e.clientX, e.clientY);
+    el.setPointerCapture(e.pointerId);
+    el.addEventListener('pointermove', onDragMove);
+    el.addEventListener('pointerup', onDragEnd);
+    el.addEventListener('pointercancel', onDragEnd);
+  });
+}
+function moveGhost(x,y){
+  const g = state.dragging && state.dragging.ghost; if(!g) return;
+  g.style.left = (x-26)+'px'; g.style.top = (y-26)+'px';
+}
+function stationAtPoint(x,y){
+  for(const st of STATIONS){
+    if(state.solved[st.id]) continue;
+    const r = $('st-'+st.id).getBoundingClientRect();
+    if(x>=r.left && x<=r.right && y>=r.top && y<=r.bottom) return st;
+  }
+  return null;
+}
+function clearHot(){
+  document.querySelectorAll('.station.drop-hot').forEach(el=>el.classList.remove('drop-hot'));
+}
+function onDragMove(e){
+  if(!state.dragging) return;
+  moveGhost(e.clientX, e.clientY);
+  clearHot();
+  const st = stationAtPoint(e.clientX, e.clientY);
+  if(st) $('st-'+st.id).classList.add('drop-hot');
+}
+function onDragEnd(e){
+  const d = state.dragging;
+  if(!d) return;
+  const el = e.currentTarget;
+  el.removeEventListener('pointermove', onDragMove);
+  el.removeEventListener('pointerup', onDragEnd);
+  el.removeEventListener('pointercancel', onDragEnd);
+  d.ghost.remove();
+  state.dragging = null;
+  clearHot();
+  const st = stationAtPoint(e.clientX, e.clientY);
+  if(!st){ return; } // мимо — артефакт остаётся в инвентаре
+  const art = ARTIFACTS.find(a=>a.id===d.artId);
+  if(st.id === art.station){
+    Sfx.click();
+    openQuestion(st.id);
+  } else {
+    Sfx.error(); shakeScene(); loseLife();
+    showToast('НЕВЕРНЫЙ МОДУЛЬ! Артефакт не подходит этой станции', 'err');
+  }
+}
+
+/* ============================================================
+   ВОПРОСЫ
+============================================================ */
+let activeStation = null;
+function openQuestion(stationId){
+  activeStation = stationId;
+  const qd = QUESTIONS[stationId];
+  $('qStationName').textContent = '⚙ КАЛИБРОВКА: '+STATIONS.find(s=>s.id===stationId).name;
+  $('qText').textContent = qd.q;
+  $('qFeedback').textContent = ''; $('qFeedback').className = 'feedback';
+  const opts = [qd.correct, ...qd.wrong].map(t=>({t, ok:t===qd.correct}))
+    .sort(()=>Math.random()-0.5);
+  const box = $('qOptions'); box.innerHTML='';
+  opts.forEach(o=>{
+    const b = document.createElement('button');
+    b.className = 'opt'; b.textContent = o.t;
+    b.onclick = ()=>answer(o, b);
+    box.appendChild(b);
+  });
+  $('questionOverlay').classList.add('open');
+}
+function answer(o, btn){
+  if(o.ok){
+    btn.classList.add('correct');
+    Sfx.success();
+    $('qFeedback').className = 'feedback good';
+    $('qFeedback').textContent = '✓ КАЛИБРОВКА УСПЕШНА';
+    setTimeout(()=>{
+      closeOverlay('questionOverlay');
+      solveStation(activeStation);
+    }, 800);
+  } else {
+    btn.classList.add('wrong');
+    Sfx.error(); shakeScene(); loseLife();
+    $('qFeedback').className = 'feedback bad';
+    $('qFeedback').textContent = '✗ СБОЙ КАЛИБРОВКИ. −1 ЖИЗНЬ';
+    setTimeout(()=>{ if($('questionOverlay').classList.contains('open')) closeOverlay('questionOverlay'); }, 1300);
+  }
+}
+function solveStation(stationId){
+  state.solved[stationId] = true; state.solvedCount++;
+  const art = ARTIFACTS.find(a=>a.station===stationId);
+  const slot = $('slot-'+art.id);
+  slot.classList.remove('filled'); slot.classList.add('solved-slot');
+  slot.innerHTML = '<span class="sl-ico" style="filter:none">✅</span><span class="sl-name" style="color:#64748b">'+art.name+'<br>откалибровано</span>';
+  const stEl = $('st-'+stationId);
+  stEl.classList.add('solved');
+  stEl.classList.remove('drop-hot');
+  $('hint-'+stationId).textContent = '✓ цифра шифра: '+art.digit;
+  const cells = document.querySelectorAll('.code-cell');
+  cells[ARTIFACTS.findIndex(a=>a.station===stationId)].textContent = art.digit;
+  cells[ARTIFACTS.findIndex(a=>a.station===stationId)].classList.add('filled');
+  showToast('Модуль откалиброван · цифра '+art.digit+' в шифре', 'ok');
+  if(state.solvedCount === ARTIFACTS.length){
+    $('door').classList.add('unlocked');
+    $('doorLabel').innerHTML = 'ДВЕРЬ<br>АКТИВНА';
+    Sfx.door();
+    showToast('ВСЕ СИСТЕМЫ ОТКАЛИБРОВАНЫ! Кодовая панель двери активирована', 'ok');
+  }
+}
+ARTIFACTS.forEach(a=>a.digit = ({server:'4',panel:'8',console:'1',scanner:'5',filter:'2'})[a.station]);
+
+/* ============================================================
+   ЖИЗНИ / ТАЙМЕР / ТОСТ / ТРЯСКА
+============================================================ */
+function loseLife(){
+  state.lives--;
+  const h = $('hearts').children;
+  for(let i=0;i<3;i++) h[i].classList.toggle('lost', i >= state.lives);
+  if(state.lives <= 0) defeat('Все энергоячейки разряжены. «ЯДРО-9» захвачена галлюцинациями…');
+}
+function shakeScene(){
+  $('shakeWrap').classList.remove('shake');
+  void $('shakeWrap').offsetWidth;
+  $('shakeWrap').classList.add('shake');
+}
+let toastT = null;
+function showToast(msg, cls){
+  const t = $('toast');
+  t.textContent = msg;
+  t.className = 'show' + (cls ? ' '+cls : '');
+  clearTimeout(toastT);
+  toastT = setTimeout(()=>t.classList.remove('show'), 2600);
+}
+function tick(){
+  state.timeLeft--;
+  if(state.timeLeft <= 0){ $('timer').textContent = '00:00'; defeat('Время истекло. Дефектный контент «ЯДРО-9» вышел в городской эфир…'); return; }
+  const m = String(Math.floor(state.timeLeft/60)).padStart(2,'0');
+  const s = String(state.timeLeft%60).padStart(2,'0');
+  $('timer').textContent = m+':'+s;
+  $('timer').classList.toggle('danger', state.timeLeft <= 60);
+}
+function defeat(reason){
+  if(!state.running) return;
+  state.running = false; clearInterval(state.timerId);
+  Sfx.error();
+  $('loseText').textContent = reason + '\n\nСтанций откалибровано: '+state.solvedCount+' из 5. Попробуйте ещё раз!';
+  $('loseText').style.whiteSpace = 'pre-line';
+  $('loseOverlay').classList.add('open');
+}
+function closeOverlay(id){ $(id).classList.remove('open'); }
+
+/* ============================================================
+   ДВЕРЬ И КОДОВАЯ ПАНЕЛЬ
+============================================================ */
+let kpValue = '';
+function buildKeypad(){
+  const g = $('kpGrid'); g.innerHTML='';
+  '1234567890'.split('').forEach(n=>{
+    const b = document.createElement('button');
+    b.className = 'kp-btn'; b.textContent = n;
+    b.onclick = ()=>{ Sfx.key(); if(kpValue.length<5){ kpValue+=n; renderKp(); } };
+    g.appendChild(b);
+  });
+  const row = document.createElement('div');
+  row.style.cssText = 'grid-column:1/-1;display:flex;gap:9px';
+  const del = document.createElement('button'); del.className='kp-btn'; del.textContent='⌫';
+  del.onclick = ()=>{ Sfx.key(); kpValue = kpValue.slice(0,-1); renderKp(); };
+  const ok = document.createElement('button'); ok.className='kp-btn'; ok.textContent='ВВОД';
+  ok.style.color = 'var(--green)'; ok.style.borderColor = 'rgba(16,185,129,.5)';
+  ok.onclick = tryCode;
+  row.append(del, ok); g.appendChild(row);
+}
+function renderKp(){ $('kpDisplay').textContent = (kpValue + '·····').slice(0,5); }
+function tryCode(){
+  if(kpValue === CODE){
+    closeOverlay('keypadOverlay');
+    win();
+  } else {
+    Sfx.error(); shakeScene();
+    $('kpFeedback').className = 'feedback bad';
+    $('kpFeedback').textContent = '✗ НЕВЕРНЫЙ КОД. Проверьте шифр на панели сверху.';
+    kpValue=''; renderKp();
+    setTimeout(()=>{ $('kpFeedback').textContent=''; }, 1800);
+  }
+}
+$('door').addEventListener('click', ()=>{
+  Sfx.init(); Sfx.click();
+  if(state.solvedCount === ARTIFACTS.length){
+    kpValue=''; renderKp(); $('kpFeedback').textContent='';
+    $('keypadOverlay').classList.add('open');
+  } else {
+    shakeScene(); Sfx.error();
+    showToast('Дверь заблокирована! Откалибруйте все 5 систем', 'err');
+  }
+});
+
+/* ============================================================
+   ПОБЕДА + КОНФЕТТИ + СЕРТИФИКАТ
+============================================================ */
+function fallbackConfetti(burst){
+  if(typeof confetti === 'function') return false;
+  const cv = document.createElement('canvas');
+  cv.style.cssText='position:fixed;inset:0;z-index:200;pointer-events:none';
+  document.body.appendChild(cv);
+  cv.width = innerWidth; cv.height = innerHeight;
+  const ctx = cv.getContext('2d');
+  const parts = Array.from({length:120},()=>({
+    x:Math.random()*cv.width, y:-20-Math.random()*cv.height*0.3,
+    vx:(Math.random()-0.5)*3, vy:2+Math.random()*4,
+    c:['#22d3ee','#c084fc','#10b981','#f472b6'][Math.floor(Math.random()*4)],
+    s:4+Math.random()*6, r:Math.random()*6.28
+  }));
+  let n = 0;
+  (function loop(){
+    ctx.clearRect(0,0,cv.width,cv.height);
+    parts.forEach(p=>{
+      p.x+=p.vx; p.y+=p.vy; p.r+=0.1;
+      ctx.save(); ctx.translate(p.x,p.y); ctx.rotate(p.r);
+      ctx.fillStyle=p.c; ctx.fillRect(-p.s/2,-p.s/2,p.s,p.s*0.6); ctx.restore();
+    });
+    if(++n < 180) requestAnimationFrame(loop); else cv.remove();
+  })();
+  return true;
+}
+function fireConfetti(){
+  if(typeof confetti === 'function'){
+    confetti({particleCount:160, spread:75, origin:{y:.6}, colors:['#22d3ee','#c084fc','#10b981']});
+    setTimeout(()=>confetti({particleCount:120, spread:100, origin:{x:.2,y:.5}}), 350);
+    setTimeout(()=>confetti({particleCount:120, spread:100, origin:{x:.8,y:.5}}), 650);
+  } else fallbackConfetti();
+}
+function win(){
+  if(!state.running) return;
+  state.running = false; clearInterval(state.timerId);
+  Sfx.win(); fireConfetti();
+  setTimeout(fireConfetti, 1200);
+  $('winOverlay').classList.add('open');
+}
+const COMPETENCIES = [
+  'Природа галлюцинаций больших языковых моделей',
+  'Управление параметром Temperature',
+  'Ролевой промптинг и системные теги',
+  'Мультимодальность: текст, изображение, звук',
+  'Защита персональных данных по 152-ФЗ'
+];
+function drawQR(ctx, url, x, y, size){
+  try{
+    if(typeof qrcode !== 'function') throw new Error('no lib');
+    const qr = qrcode(0, 'M');
+    qr.addData(url); qr.make();
+    const n = qr.getModuleCount(), cell = size/n;
+    ctx.fillStyle = '#030712'; ctx.fillRect(x-8, y-8, size+16, size+16);
+    ctx.fillStyle = '#22d3ee';
+    for(let r=0;r<n;r++) for(let c=0;c<n;c++)
+      if(qr.isDark(r,c)) ctx.fillRect(x+c*cell, y+r*cell, cell+0.5, cell+0.5);
+  }catch(e){
+    ctx.strokeStyle = '#22d3ee'; ctx.strokeRect(x, y, size, size);
+    ctx.fillStyle = '#64748b'; ctx.font = '18px "JetBrains Mono", monospace';
+    ctx.fillText('QR недоступен', x+8, y+size/2);
+  }
+}
+function generateCertificate(){
+  const name = $('nameInput').value.trim() || 'Калибровщик-стажёр';
+  const cv = $('certCanvas'), ctx = cv.getContext('2d');
+  const W = cv.width, H = cv.height;
+  const grad = ctx.createLinearGradient(0,0,W,H);
+  grad.addColorStop(0,'#04060f'); grad.addColorStop(1,'#0a1128');
+  ctx.fillStyle = grad; ctx.fillRect(0,0,W,H);
+  // неоновая рамка
+  ctx.strokeStyle = '#22d3ee'; ctx.lineWidth = 3;
+  ctx.strokeRect(28,28,W-56,H-56);
+  ctx.strokeStyle = 'rgba(192,132,252,.6)'; ctx.lineWidth = 1;
+  ctx.strokeRect(40,40,W-80,H-80);
+  // угловые акценты
+  ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 5;
+  [[28,28,1,1],[W-28,28,-1,1],[28,H-28,1,-1],[W-28,H-28,-1,-1]].forEach(([cx,cy,dx,dy])=>{
+    ctx.beginPath(); ctx.moveTo(cx+dx*44,cy); ctx.lineTo(cx,cy); ctx.lineTo(cx,cy+dy*44); ctx.stroke();
+  });
+  ctx.textAlign = 'center';
+  ctx.fillStyle = '#22d3ee';
+  ctx.font = '900 64px Orbitron, sans-serif';
+  ctx.shadowColor = '#22d3ee'; ctx.shadowBlur = 24;
+  ctx.fillText('СЕРТИФИКАТ', W/2, 150);
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = '#94a3b8'; ctx.font = '600 24px "JetBrains Mono", monospace';
+  ctx.fillText('Лаборатория нейросетей: спасение модели «ЯДРО-9» от галлюцинаций', W/2, 196);
+  // имя
+  ctx.fillStyle = '#f8fafc';
+  ctx.font = '800 52px Orbitron, sans-serif';
+  ctx.shadowColor = '#c084fc'; ctx.shadowBlur = 18;
+  ctx.fillText(name, W/2, 300);
+  ctx.shadowBlur = 0;
+  ctx.strokeStyle = '#c084fc'; ctx.lineWidth = 2;
+  ctx.beginPath(); ctx.moveTo(W/2-260, 322); ctx.lineTo(W/2+260, 322); ctx.stroke();
+  // компетенции
+  ctx.fillStyle = '#10b981'; ctx.font = '700 26px Orbitron, sans-serif';
+  ctx.fillText('ОСВОЕНЫ КОМПЕТЕНЦИИ', W/2, 386);
+  ctx.fillStyle = '#e2e8f0'; ctx.font = '400 23px "JetBrains Mono", monospace';
+  ctx.textAlign = 'left';
+  COMPETENCIES.forEach((c,i)=>ctx.fillText('▸ '+c, 200, 438+i*44));
+  // QR и наставник
+  drawQR(ctx, 'https://t.me/sharapov_rf', 118, 668, 130);
+  ctx.fillStyle = '#94a3b8'; ctx.font = '600 20px "JetBrains Mono", monospace';
+  ctx.fillText('Наставник игры:', 300, 700);
+  ctx.fillStyle = '#e2e8f0'; ctx.font = '700 24px "JetBrains Mono", monospace';
+  ctx.fillText('Шарапов Антон Александрович', 300, 734);
+  ctx.fillStyle = '#22d3ee'; ctx.font = '400 19px "JetBrains Mono", monospace';
+  ctx.fillText('t.me/sharapov_rf  ·  max.ru/channel_sharapov', 300, 766);
+  // дата
+  ctx.textAlign = 'right'; ctx.fillStyle = '#64748b'; ctx.font = '400 20px "JetBrains Mono", monospace';
+  ctx.fillText(new Date().toLocaleDateString('ru-RU'), W-118, 790);
+  cv.style.display = 'block';
+  const link = $('dlLink');
+  link.href = cv.toDataURL('image/png');
+  link.download = 'certificate_neuro_lab.png';
+  link.style.display = 'inline-block';
+  Sfx.success();
+}
+
+/* ============================================================
+   СТАРТ
+============================================================ */
+function startGame(){
+  Sfx.init(); Sfx.success();
+  closeOverlay('startOverlay');
+  state.running = true;
+  state.timerId = setInterval(tick, 1000);
+}
+buildScene();
+buildKeypad();
+$('aboutBtn').addEventListener('click', ()=>{ Sfx.init(); Sfx.click(); $('aboutOverlay').classList.add('open'); });
+</script>
+</body>
+</html>
